@@ -7,6 +7,9 @@ queue/ の中の「投稿フォルダ」を、予定時刻を過ぎたものか�
   queue/20261210-1200_出産祝い/      ← 名前の先頭が予定日時（日本時間 YYYYMMDD-HHMM）
       caption.txt                    ← キャプション（ハッシュタグは5個まで）
       01.jpg, 02.jpg, ...            ← 画像（JPEGのみ・名前順に並ぶ・1〜10枚）
+  リールの場合は画像の代わりに:
+      video.mp4                      ← 動画1本（縦9:16推奨）
+      cover.jpg                      ← 任意。カバー画像（なければ1.5秒目の画面）
 
 必要な環境変数（GitHubの Secrets に入れる。ファイルには書かない）:
   IG_ACCESS_TOKEN   Metaの画面で生成したアクセストークン
@@ -14,6 +17,7 @@ queue/ の中の「投稿フォルダ」を、予定時刻を過ぎたものか�
   IMAGE_BASE_URL    画像を公開しているURLの頭
                     例: https://raw.githubusercontent.com/<ユーザー名>/<リポジトリ名>/main
 任意:
+  VIDEO_BASE_URL    動画を公開しているURLの頭（GitHub Pages。未設定なら IMAGE_BASE_URL）
   GRAPH_HOST        既定 graph.facebook.com（旧Instagramログイン方式なら graph.instagram.com）
   GRAPH_VERSION     既定 v25.0
   DRY_RUN=1         投稿せずに、何を投稿するかだけ表示
@@ -70,17 +74,27 @@ def due_time(folder: Path):
 
 
 def validate(folder: Path):
+    """画像カルーセル（JPEG 1〜10枚）か、リール（video.mp4 1本 + 任意で cover.jpg）"""
     caption = (folder / "caption.txt").read_text(encoding="utf-8").strip()
-    images = sorted(p for p in folder.iterdir() if p.suffix.lower() in (".jpg", ".jpeg"))
-    others = [p.name for p in folder.iterdir()
-              if p.is_file() and p.name != "caption.txt" and p not in images]
+    files = [p for p in folder.iterdir() if p.is_file() and p.name != "caption.txt"]
+    videos = sorted(p for p in files if p.suffix.lower() == ".mp4")
     errors = []
-    if not images:
-        errors.append("JPEG画像がありません")
-    if len(images) > MAX_IMAGES:
-        errors.append(f"画像が{len(images)}枚あります（APIの上限は{MAX_IMAGES}枚）")
-    if others:
-        errors.append(f"JPEG以外のファイルがあります: {others}（PNGはJPEGに変換してください）")
+    if videos:
+        images = videos
+        others = [p.name for p in files if p not in videos and p.name != "cover.jpg"]
+        if len(videos) > 1:
+            errors.append("動画は1本だけにしてください")
+        if others:
+            errors.append(f"リールのフォルダに余分なファイルがあります: {others}")
+    else:
+        images = sorted(p for p in files if p.suffix.lower() in (".jpg", ".jpeg"))
+        others = [p.name for p in files if p not in images]
+        if not images:
+            errors.append("JPEG画像がありません")
+        if len(images) > MAX_IMAGES:
+            errors.append(f"画像が{len(images)}枚あります（APIの上限は{MAX_IMAGES}枚）")
+        if others:
+            errors.append(f"JPEG以外のファイルがあります: {others}（PNGはJPEGに変換してください）")
     tags = [w for w in caption.split() if w.startswith("#")]
     if len(tags) > MAX_HASHTAGS:
         errors.append(f"ハッシュタグが{len(tags)}個あります（上限{MAX_HASHTAGS}個）")
@@ -90,24 +104,38 @@ def validate(folder: Path):
 
 
 def image_url(path: Path):
-    base = env("IMAGE_BASE_URL").rstrip("/")
+    if path.suffix.lower() == ".mp4":
+        base = (os.environ.get("VIDEO_BASE_URL") or env("IMAGE_BASE_URL")).rstrip("/")
+    else:
+        base = env("IMAGE_BASE_URL").rstrip("/")
     rel = path.relative_to(ROOT).as_posix()
     return f"{base}/{urllib.parse.quote(rel)}"
 
 
-def wait_ready(container_id):
-    for _ in range(10):
+def wait_ready(container_id, tries=10):
+    for _ in range(tries):
         status = api("GET", container_id, {"fields": "status_code"}).get("status_code")
         if status == "FINISHED":
             return
         if status in ("ERROR", "EXPIRED"):
             raise RuntimeError(f"コンテナ {container_id} の状態が {status} です")
         time.sleep(30)
-    raise RuntimeError(f"コンテナ {container_id} の準備が5分以内に終わりませんでした")
+    raise RuntimeError(f"コンテナ {container_id} の準備が{tries * 30 // 60}分以内に終わりませんでした")
 
 
 def publish(folder: Path, caption, images):
     ig = env("IG_USER_ID")
+    if images[0].suffix.lower() == ".mp4":
+        params = {"media_type": "REELS", "video_url": image_url(images[0]),
+                  "caption": caption, "share_to_feed": "true"}
+        cover = folder / "cover.jpg"
+        if cover.exists():
+            params["cover_url"] = image_url(cover)
+        else:
+            params["thumb_offset"] = "1500"
+        cid = api("POST", f"{ig}/media", params)["id"]
+        wait_ready(cid, tries=30)   # 動画は処理に時間がかかるので最大15分待つ
+        return api("POST", f"{ig}/media_publish", {"creation_id": cid})["id"]
     if len(images) == 1:
         cid = api("POST", f"{ig}/media", {"image_url": image_url(images[0]), "caption": caption})["id"]
     else:
@@ -141,7 +169,7 @@ def main():
     caption, images, errors = validate(folder)
     if errors:
         sys.exit(f"{folder.name} は投稿できません:\n- " + "\n- ".join(errors))
-    print(f"投稿します: {folder.name}（画像{len(images)}枚）")
+    print(f"投稿します: {folder.name}（{'リール動画' if images[0].suffix.lower() == '.mp4' else f'画像{len(images)}枚'}）")
     for img in images:
         print("  ", image_url(img))
     if dry:

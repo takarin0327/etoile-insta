@@ -21,3 +21,7 @@
 
 ## 動作確認
 Actions タブ →「Setup check」→「Run workflow」で、トークンと投稿先アカウントを確認できます（投稿はしません）。
+
+## リール（動画）
+投稿フォルダに `video.mp4`（1本）と `caption.txt`、任意で `cover.jpg` を入れます。画像は入れません。
+動画は GitHub Pages（https://takarin0327.github.io/etoile-insta/）から渡します。Settings → Pages で「main / (root)」を公開しておく必要があります。
