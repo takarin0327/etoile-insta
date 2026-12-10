@@ -37,6 +37,8 @@ JST = timezone(timedelta(hours=9))
 ROOT = Path(__file__).resolve().parent
 QUEUE = ROOT / "queue"
 POSTED = ROOT / "posted"
+SKIPPED = ROOT / "skipped"
+STALE_HOURS = 3
 MAX_HASHTAGS = 5
 MAX_IMAGES = 10  # APIのカルーセル上限は10枚（アプリからの手動投稿は20枚まで可）
 
@@ -163,6 +165,16 @@ def main():
             print(f"スキップ（フォルダ名の先頭が YYYYMMDD-HHMM になっていません）: {f.name}")
     if not due:
         print(f"{now:%Y-%m-%d %H:%M} 時点で投稿予定のものはありません")
+        return
+    # 予定から3時間以上過ぎたものは、まとめて連投しないよう skipped/ に回す
+    stale = [f for f in due if now - due_time(f) > timedelta(hours=STALE_HOURS)]
+    for f in stale:
+        if not dry:
+            SKIPPED.mkdir(exist_ok=True)
+            shutil.move(str(f), str(SKIPPED / f.name))
+        print(f"予定から{STALE_HOURS}時間以上過ぎたので投稿せず skipped/ に移しました: {f.name}")
+    due = [f for f in due if f not in stale]
+    if not due:
         return
     # 連投を避けるため、1回の実行で投稿するのは1件だけ（古いものから）
     folder = due[0]
