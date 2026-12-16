@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       media_ids:
-        description: "投稿IDをカンマ区切りで"
+        description: "投稿URLのコード（/reel/XXXX/ のXXXX）をカンマ区切りで"
         required: true
 
 permissions:
@@ -21,6 +21,7 @@ jobs:
       - name: Download
         env:
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
           MEDIA_IDS: ${{ inputs.media_ids }}
         run: python fetch_media.py
       - name: Commit
