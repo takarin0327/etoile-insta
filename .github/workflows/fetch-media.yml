@@ -1,0 +1,31 @@
+name: Fetch media
+
+on:
+  workflow_dispatch:
+    inputs:
+      media_ids:
+        description: "投稿IDをカンマ区切りで"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          MEDIA_IDS: ${{ inputs.media_ids }}
+        run: python fetch_media.py
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add media
+          git commit -m "fetch media" && git push
